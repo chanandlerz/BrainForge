@@ -81,14 +81,14 @@
         <!-- Player Profile Bar (Directly on Dashboard) -->
         <div class="profile-bar">
           <div class="profile-identity">
-            <div id="profile-avatar" class="profile-avatar">HP</div>
+            <div id="profile-avatar" class="profile-avatar">?</div>
             <div>
               <div class="profile-name-row">
-                <strong id="profile-display-name">Hasta Pradana</strong>
-                <span id="profile-role-badge" class="profile-role-badge">SISWA</span>
-                <span id="profile-sync-badge" class="profile-sync-badge">Local Mode</span>
+                <strong id="profile-display-name">Belum Login</strong>
+                <span id="profile-role-badge" class="profile-role-badge">GUEST</span>
+                <span id="profile-sync-badge" class="profile-sync-badge">Offline</span>
               </div>
-              <div id="profile-username-sub" class="profile-username-sub">@hasta.pradana</div>
+              <div id="profile-username-sub" class="profile-username-sub">Silakan login terlebih dahulu</div>
             </div>
           </div>
           <div class="profile-actions">
@@ -469,15 +469,15 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL: LOGIN ==================== -->
-  <div id="modal-login" class="modal-overlay hidden" role="dialog" aria-modal="true">
+  <!-- ==================== MODAL: LOGIN GATE ==================== -->
+  <div id="modal-login" class="modal-overlay login-gate" role="dialog" aria-modal="true">
     <div class="modal-card modal-settings-card">
       <div class="modal-header">
         <div>
           <h2 class="modal-title">LOGIN BRAIN FORGE</h2>
-          <p class="modal-sub">Masuk untuk menyimpan &amp; menyinkronkan progres ke cloud.</p>
+          <p class="modal-sub">Masuk dengan akunmu untuk mulai belajar &amp; menyimpan progres.</p>
         </div>
-        <button id="btn-close-login" class="btn-arcade-secondary">Tutup</button>
+        <button id="btn-close-login" class="btn-arcade-secondary hidden">Tutup</button>
       </div>
 
       <form id="form-login" class="auth-form">

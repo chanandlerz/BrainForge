@@ -33,9 +33,9 @@
 
   let currentUser = null;
   let currentProfile = {
-    display_name: "Hasta Pradana",
-    username: "hasta.pradana",
-    role: "student"
+    display_name: "Belum Login",
+    username: "guest",
+    role: "guest"
   };
   let syncTimer = null;
 
@@ -55,24 +55,34 @@
 
   function renderProfileBar() {
     if (!authEls.displayName) return;
-    authEls.avatar.textContent = getInitials(currentProfile.display_name);
-    authEls.displayName.textContent = currentProfile.display_name;
-    authEls.usernameSub.textContent = `@${currentProfile.username}`;
+    const isLoggedIn = Boolean(currentUser);
+    authEls.avatar.textContent = isLoggedIn ? getInitials(currentProfile.display_name) : "?";
+    authEls.displayName.textContent = isLoggedIn ? currentProfile.display_name : "Belum Login";
+    authEls.usernameSub.textContent = isLoggedIn
+      ? `@${currentProfile.username}`
+      : "Silakan login terlebih dahulu";
 
-    const isAdmin = currentProfile.role === "admin";
-    authEls.roleBadge.textContent = isAdmin ? "ADMIN" : "SISWA";
+    const isAdmin = isLoggedIn && currentProfile.role === "admin";
+    authEls.roleBadge.textContent = !isLoggedIn ? "GUEST" : isAdmin ? "ADMIN" : "SISWA";
     authEls.roleBadge.classList.toggle("admin", isAdmin);
     authEls.btnOpenAdmin.classList.toggle("hidden", !isAdmin);
 
-    const isLoggedIn = Boolean(currentUser);
     authEls.btnLogout.classList.toggle("hidden", !isLoggedIn);
     authEls.btnOpenLogin.textContent = isLoggedIn ? "Ganti Akun" : "Login Akun";
+    authEls.btnCloseLogin.classList.toggle("hidden", !isLoggedIn);
+
+    if (!isLoggedIn) {
+      authEls.modalLogin.classList.remove("hidden");
+    }
 
     if (window.isSupabaseConfigured() && isLoggedIn) {
       authEls.syncBadge.textContent = "Cloud Synced";
       authEls.syncBadge.classList.add("synced");
-    } else {
+    } else if (isLoggedIn) {
       authEls.syncBadge.textContent = "Local Mode";
+      authEls.syncBadge.classList.remove("synced");
+    } else {
+      authEls.syncBadge.textContent = "Offline";
       authEls.syncBadge.classList.remove("synced");
     }
   }
@@ -116,6 +126,21 @@
       if (typeof window.applyExternalSave === "function") {
         window.applyExternalSave(prog.save_data);
       }
+    } else if (
+      currentProfile.username === "hasta.pradana" &&
+      typeof window.createInitialSeedSave === "function"
+    ) {
+      const seeded = window.createInitialSeedSave();
+      if (typeof window.applyExternalSave === "function") {
+        window.applyExternalSave(seeded);
+      }
+      await sb.from("player_progress").upsert({
+        user_id: user.id,
+        save_data: seeded,
+        updated_at: new Date().toISOString()
+      });
+    } else if (typeof window.applyExternalSave === "function" && typeof window.createCleanSave === "function") {
+      window.applyExternalSave(window.createCleanSave());
     }
     renderProfileBar();
   }
@@ -132,6 +157,9 @@
       if (username.toLowerCase() === "hasta pradana" && password === "HastaAP1112") {
         currentUser = { id: "local-hasta" };
         currentProfile = { display_name: "Hasta Pradana", username: "hasta.pradana", role: "student" };
+        if (typeof window.applyExternalSave === "function" && typeof window.createInitialSeedSave === "function") {
+          window.applyExternalSave(window.createInitialSeedSave());
+        }
         authEls.modalLogin.classList.add("hidden");
         renderProfileBar();
         return;
@@ -240,7 +268,10 @@
     const sb = window.getSupabaseClient();
     if (sb) await sb.auth.signOut();
     currentUser = null;
-    currentProfile = { display_name: "Tamu (Local)", username: "guest", role: "student" };
+    currentProfile = { display_name: "Belum Login", username: "guest", role: "guest" };
+    if (typeof window.applyExternalSave === "function" && typeof window.createCleanSave === "function") {
+      window.applyExternalSave(window.createCleanSave());
+    }
     renderProfileBar();
   });
 

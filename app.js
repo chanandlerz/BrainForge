@@ -405,8 +405,8 @@ function loadSave() {
     // ignore storage errors
   }
 
-  // First-time initialization: seed Informatika Bab 2 & Bab 3 (100% Mastered)
-  const initial = createInitialSeedSave();
+  // Unauthenticated initial state: clean slate (Hasta seed runs on Hasta login)
+  const initial = createCleanSave();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
   } catch (e) {
@@ -414,6 +414,9 @@ function loadSave() {
   }
   return initial;
 }
+
+window.createInitialSeedSave = createInitialSeedSave;
+window.createCleanSave = createCleanSave;
 
 function persistSave() {
   try {
