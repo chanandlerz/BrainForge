@@ -83,6 +83,8 @@
 
     if (!isLoggedIn) {
       authEls.modalLogin.classList.remove("hidden");
+    } else {
+      authEls.modalLogin.classList.add("hidden");
     }
 
     if (hasSupabase() && isLoggedIn) {
@@ -124,6 +126,19 @@
 
     if (prof) {
       currentProfile = prof;
+    } else {
+      const emailName = (user.email || "user").split("@")[0];
+      currentProfile = {
+        display_name: emailName === "admin" ? "Admin Tutor" : emailName,
+        username: emailName,
+        role: emailName === "admin" ? "admin" : "student"
+      };
+      await sb.from("profiles").upsert({
+        id: user.id,
+        username: currentProfile.username,
+        display_name: currentProfile.display_name,
+        role: currentProfile.role
+      });
     }
 
     const { data: prog } = await sb
