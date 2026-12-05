@@ -2,8 +2,14 @@
 // BRAIN FORGE • Gamified Learning Engine, Library, Shop & 3D Pet
 // ==========================================================
 
-const STORAGE_KEY = "brain_forge_save_v2";
+const STORAGE_KEY_PREFIX = "brainforge_progress_";
 const LEGACY_STORAGE_KEY = "informatika_quest_v1";
+let activeStorageUserId = "guest";
+
+function getProgressStorageKey(userId) {
+  const safeId = userId ? String(userId).trim() : "guest";
+  return `${STORAGE_KEY_PREFIX}${safeId || "guest"}`;
+}
 
 const RANKS = [
   { minXp: 0, level: "LVL 1", name: "Novice" },
@@ -287,7 +293,7 @@ function calcPackagePerfectXp(count) {
 function createCleanSave() {
   return {
     schemaVersion: 2,
-    seededInformatika: true,
+    seededInformatika: false,
     xp: 0,
     coins: 100,
     bestCombo: 0,
@@ -389,52 +395,118 @@ function migrateLegacySave(legacy) {
   });
 }
 
-function loadSave() {
+function loadSave(userId) {
+  const targetUserId = userId || activeStorageUserId || "guest";
+  const storageKey = getProgressStorageKey(targetUserId);
   try {
-    const rawV2 = localStorage.getItem(STORAGE_KEY);
-    if (rawV2) {
-      return normalizeSave(JSON.parse(rawV2));
-    }
-    const rawLegacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (rawLegacy) {
-      const migrated = migrateLegacySave(JSON.parse(rawLegacy));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-      return migrated;
+    const rawUserSave = localStorage.getItem(storageKey);
+    if (rawUserSave) {
+      return normalizeSave(JSON.parse(rawUserSave));
     }
   } catch (e) {
     // ignore storage errors
   }
 
-  // Unauthenticated initial state: clean slate (Hasta seed runs on Hasta login)
+  // Unauthenticated or brand-new local key: clean slate (Hasta seed runs on Hasta cloud init)
   const initial = createCleanSave();
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+    localStorage.setItem(storageKey, JSON.stringify(initial));
   } catch (e) {
     // ignore
   }
   return initial;
 }
 
+function createEmptySessionState() {
+  return {
+    packageId: null,
+    title: "",
+    questions: [],
+    index: 0,
+    score: 0,
+    correctCount: 0,
+    combo: 0,
+    maxCombo: 0,
+    xpEarned: 0,
+    coinsEarned: 0,
+    answered: false,
+    lastQuestionWrong: false,
+    mistakes: [],
+    doubleXpLeft: 0,
+    hardcoreLeft: 0,
+    shuffleLeft: 0,
+    shuffleBonusReady: 0,
+    shieldActive: false,
+    timerId: null,
+    timerSec: 0
+  };
+}
+
 window.createInitialSeedSave = createInitialSeedSave;
 window.createCleanSave = createCleanSave;
+window.getProgressStorageKey = getProgressStorageKey;
+window.readUserLocalSave = function readUserLocalSave(userId) {
+  if (!userId) return null;
+  try {
+    const raw = localStorage.getItem(getProgressStorageKey(userId));
+    return raw ? normalizeSave(JSON.parse(raw)) : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+window.resetAppState = function resetAppState(nextUserId) {
+  if (typeof stopQuestionTimer === "function") {
+    stopQuestionTimer();
+  }
+  activeStorageUserId = nextUserId ? String(nextUserId).trim() : "guest";
+  activeSubjectId = ALL_SUBJECTS[0]?.id || "informatika";
+  session = createEmptySessionState();
+  save = createCleanSave();
+
+  if (typeof els !== "undefined") {
+    els.modalShop?.classList.add("hidden");
+    els.modalPets?.classList.add("hidden");
+    els.modalSettings?.classList.add("hidden");
+    els.modalCardDraft?.classList.add("hidden");
+    els.dangerStep2?.classList.add("hidden");
+    if (els.inputConfirmReset) els.inputConfirmReset.value = "";
+    if (els.btnDangerConfirm) els.btnDangerConfirm.disabled = true;
+  }
+
+  if (typeof showScreen === "function") {
+    showScreen("home");
+  }
+  if (typeof renderHome === "function") {
+    renderHome();
+  }
+};
 
 function persistSave() {
+  const storageKey = getProgressStorageKey(activeStorageUserId);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+    localStorage.setItem(storageKey, JSON.stringify(save));
   } catch (e) {
     // ignore
   }
   if (typeof window.onBrainForgeSaveUpdated === "function") {
-    window.onBrainForgeSaveUpdated(save);
+    window.onBrainForgeSaveUpdated(save, activeStorageUserId);
   }
 }
 
-window.applyExternalSave = function applyExternalSave(newSave) {
-  save = normalizeSave(newSave);
+window.applyExternalSave = function applyExternalSave(newSave, userId) {
+  if (userId) {
+    activeStorageUserId = String(userId).trim();
+  }
+  save = normalizeSave(newSave || {});
+  const storageKey = getProgressStorageKey(activeStorageUserId);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+    localStorage.setItem(storageKey, JSON.stringify(save));
   } catch (e) {
     // ignore
+  }
+  if (typeof showScreen === "function" && typeof screens !== "undefined" && !screens.home.classList.contains("active")) {
+    showScreen("home");
   }
   renderHome();
 };

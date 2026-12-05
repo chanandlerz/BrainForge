@@ -27,7 +27,14 @@ window.getSupabaseClient = function getSupabaseClient() {
   if (!window._bfSupabaseClient) {
     window._bfSupabaseClient = window.supabase.createClient(
       window.BRAIN_FORGE_SUPABASE_CONFIG.url,
-      window.BRAIN_FORGE_SUPABASE_CONFIG.anonKey
+      window.BRAIN_FORGE_SUPABASE_CONFIG.anonKey,
+      {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      }
     );
   }
   return window._bfSupabaseClient;

@@ -3,8 +3,8 @@
 // ==========================================================
 
 (function () {
-  const SAVE_STORAGE_KEY = "brain_forge_save_v2";
-  const SYNC_META_KEY = "brain_forge_sync_meta_v1";
+  const SYNC_META_PREFIX = "brainforge_sync_meta_";
+  const SAVE_STORAGE_PREFIX = "brainforge_progress_";
 
   const authEls = {
     avatar: document.getElementById("profile-avatar"),
@@ -45,8 +45,10 @@
   let retryTimer = null;
   let retryDelayMs = 4000;
   let isSyncing = false;
+  let activeSyncPromise = null;
   let pendingSyncPayload = null; // { userId, saveData, updatedAt }
   let syncState = "idle"; // "idle" | "syncing" | "synced" | "error"
+  let lastSyncError = "";
   let isHandlingAuth = false;
 
   function toAuthEmail(username) {
@@ -93,35 +95,52 @@
     }
   }
 
-  function readLocalSaveRaw() {
+  function getSaveStorageKey(userId) {
+    if (typeof window.getProgressStorageKey === "function") {
+      return window.getProgressStorageKey(userId);
+    }
+    const safeId = userId ? String(userId).trim() : "guest";
+    return `${SAVE_STORAGE_PREFIX}${safeId || "guest"}`;
+  }
+
+  function getSyncMetaKey(userId) {
+    const safeId = userId ? String(userId).trim() : "guest";
+    return `${SYNC_META_PREFIX}${safeId || "guest"}`;
+  }
+
+  function readLocalSaveRaw(userId) {
+    if (!userId) return null;
     try {
-      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+      const raw = localStorage.getItem(getSaveStorageKey(userId));
       return raw ? JSON.parse(raw) : null;
     } catch (e) {
       return null;
     }
   }
 
-  function readSyncMeta() {
+  function readSyncMeta(userId) {
+    if (!userId) return null;
     try {
-      const raw = localStorage.getItem(SYNC_META_KEY);
+      const raw = localStorage.getItem(getSyncMetaKey(userId));
       return raw ? JSON.parse(raw) : null;
     } catch (e) {
       return null;
     }
   }
 
-  function writeSyncMeta(meta) {
+  function writeSyncMeta(userId, meta) {
+    if (!userId) return;
     try {
-      localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
+      localStorage.setItem(getSyncMetaKey(userId), JSON.stringify(meta));
     } catch (e) {
       // ignore storage errors
     }
   }
 
-  function clearSyncMeta() {
+  function clearSyncMeta(userId) {
+    if (!userId) return;
     try {
-      localStorage.removeItem(SYNC_META_KEY);
+      localStorage.removeItem(getSyncMetaKey(userId));
     } catch (e) {
       // ignore storage errors
     }
@@ -134,23 +153,28 @@
 
     if (!isLoggedIn) {
       authEls.syncBadge.textContent = "Offline";
+      authEls.syncBadge.title = "Belum login";
       return;
     }
 
     if (!hasSupabase()) {
       authEls.syncBadge.textContent = "Local Mode";
+      authEls.syncBadge.title = "Supabase belum dikonfigurasi";
       return;
     }
 
     if (syncState === "syncing") {
       authEls.syncBadge.textContent = "Syncing...";
       authEls.syncBadge.classList.add("syncing");
+      authEls.syncBadge.title = "Menyimpan progress ke Supabase...";
     } else if (syncState === "error") {
       authEls.syncBadge.textContent = "Sync Error";
       authEls.syncBadge.classList.add("error");
+      authEls.syncBadge.title = lastSyncError || "Gagal sinkronisasi ke Supabase (lihat Console)";
     } else {
-      authEls.syncBadge.textContent = "Cloud Synced";
+      authEls.syncBadge.textContent = "Synced";
       authEls.syncBadge.classList.add("synced");
+      authEls.syncBadge.title = "Progress tersinkronisasi dengan Supabase";
     }
   }
 
@@ -200,54 +224,72 @@
   async function executeCloudUpsert(payload) {
     const sb = getSb();
     if (!sb || !payload || !payload.userId) return false;
+    if (!currentUser || currentUser.id !== payload.userId) return false;
 
     isSyncing = true;
     syncState = "syncing";
+    lastSyncError = "";
     renderSyncBadge();
 
-    try {
-      const { error } = await sb.from("player_progress").upsert(
-        {
-          user_id: payload.userId,
-          save_data: payload.saveData,
-          updated_at: payload.updatedAt
-        },
-        { onConflict: "user_id" }
-      );
+    const run = (async () => {
+      try {
+        const { error } = await sb.from("player_progress").upsert(
+          {
+            user_id: payload.userId,
+            save_data: payload.saveData,
+            updated_at: payload.updatedAt
+          },
+          { onConflict: "user_id" }
+        );
 
-      if (error) {
-        throw error;
-      }
+        if (error) {
+          throw error;
+        }
 
-      retryDelayMs = 4000;
-      const latestPending = pendingSyncPayload;
-      if (latestPending && latestPending.userId === payload.userId && latestPending.updatedAt === payload.updatedAt) {
-        pendingSyncPayload = null;
-        writeSyncMeta({
+        retryDelayMs = 4000;
+        lastSyncError = "";
+        const latestPending = pendingSyncPayload;
+        if (latestPending && latestPending.userId === payload.userId && latestPending.updatedAt === payload.updatedAt) {
+          pendingSyncPayload = null;
+          writeSyncMeta(payload.userId, {
+            userId: payload.userId,
+            updatedAt: payload.updatedAt,
+            dirty: false
+          });
+          syncState = "synced";
+          renderSyncBadge();
+        } else if (latestPending && currentUser && latestPending.userId === currentUser.id) {
+          // Newer changes arrived while this request was in flight
+          isSyncing = false;
+          activeSyncPromise = null;
+          return executeCloudUpsert(latestPending);
+        } else {
+          syncState = "synced";
+          renderSyncBadge();
+        }
+        return true;
+      } catch (err) {
+        const errMsg = err?.message || String(err);
+        lastSyncError = errMsg;
+        console.error("[BrainForge] Cloud sync failed (upsert player_progress):", {
           userId: payload.userId,
-          updatedAt: payload.updatedAt,
-          dirty: false
+          code: err?.code,
+          message: errMsg,
+          details: err?.details,
+          hint: err?.hint
         });
-        syncState = "synced";
+        syncState = "error";
         renderSyncBadge();
-      } else if (latestPending && currentUser && latestPending.userId === currentUser.id) {
-        // Newer changes arrived while this request was in flight
+        scheduleRetry();
+        return false;
+      } finally {
         isSyncing = false;
-        return executeCloudUpsert(latestPending);
-      } else {
-        syncState = "synced";
-        renderSyncBadge();
+        activeSyncPromise = null;
       }
-      return true;
-    } catch (err) {
-      console.warn("[BrainForge] Cloud sync failed:", err?.message || err);
-      syncState = "error";
-      renderSyncBadge();
-      scheduleRetry();
-      return false;
-    } finally {
-      isSyncing = false;
-    }
+    })();
+
+    activeSyncPromise = run;
+    return run;
   }
 
   async function flushPendingSync() {
@@ -256,11 +298,17 @@
 
     if (!currentUser || !hasSupabase()) return false;
 
+    if (activeSyncPromise) {
+      await activeSyncPromise;
+    }
+
+    if (!currentUser) return false;
+
     let payload = pendingSyncPayload;
     if (!payload) {
-      const meta = readSyncMeta();
+      const meta = readSyncMeta(currentUser.id);
       if (meta && meta.userId === currentUser.id && meta.dirty) {
-        const localSave = readLocalSaveRaw();
+        const localSave = readLocalSaveRaw(currentUser.id);
         if (localSave) {
           payload = {
             userId: currentUser.id,
@@ -278,8 +326,9 @@
     return executeCloudUpsert(payload);
   }
 
-  window.onBrainForgeSaveUpdated = function onBrainForgeSaveUpdated(saveData) {
+  window.onBrainForgeSaveUpdated = function onBrainForgeSaveUpdated(saveData, targetUserId) {
     if (!currentUser || !hasSupabase()) return;
+    if (targetUserId && targetUserId !== currentUser.id) return;
 
     const nowIso = new Date().toISOString();
     const snapshot = cloneSave(saveData);
@@ -288,7 +337,7 @@
       saveData: snapshot,
       updatedAt: nowIso
     };
-    writeSyncMeta({
+    writeSyncMeta(currentUser.id, {
       userId: currentUser.id,
       updatedAt: nowIso,
       dirty: true
@@ -304,9 +353,22 @@
     }, 500);
   };
 
+  function isHastaUsername(username) {
+    const clean = String(username || "").trim().toLowerCase();
+    return clean === "hasta.pradana" || clean === "hasta";
+  }
+
   async function loadCloudUser(user) {
     const sb = getSb();
     if (!sb || !user) return;
+
+    // Always clear previous in-memory state & timers before loading the new user
+    cancelPendingSyncTimers();
+    pendingSyncPayload = null;
+    lastSyncError = "";
+    if (typeof window.resetAppState === "function") {
+      window.resetAppState(user.id);
+    }
     currentUser = user;
 
     // 1. Load profile
@@ -315,6 +377,16 @@
       .select("*")
       .eq("id", user.id)
       .maybeSingle();
+
+    if (profError) {
+      console.error("[BrainForge] Failed to load profile from Supabase:", {
+        userId: user.id,
+        code: profError.code,
+        message: profError.message,
+        details: profError.details,
+        hint: profError.hint
+      });
+    }
 
     if (!profError && prof) {
       currentProfile = prof;
@@ -326,16 +398,28 @@
         role: emailName === "admin" ? "admin" : "student"
       };
       if (!profError && !prof) {
-        await sb.from("profiles").upsert({
-          id: user.id,
-          username: currentProfile.username,
-          display_name: currentProfile.display_name,
-          role: currentProfile.role
-        });
+        const { error: profUpsertErr } = await sb.from("profiles").upsert(
+          {
+            id: user.id,
+            username: currentProfile.username,
+            display_name: currentProfile.display_name,
+            role: currentProfile.role
+          },
+          { onConflict: "id" }
+        );
+        if (profUpsertErr) {
+          console.error("[BrainForge] Failed to create missing profile:", {
+            userId: user.id,
+            code: profUpsertErr.code,
+            message: profUpsertErr.message,
+            details: profUpsertErr.details,
+            hint: profUpsertErr.hint
+          });
+        }
       }
     }
 
-    // 2. Load cloud progress
+    // 2. Load cloud progress (Source of Truth)
     const { data: prog, error: progError } = await sb
       .from("player_progress")
       .select("save_data, updated_at")
@@ -343,29 +427,40 @@
       .maybeSingle();
 
     if (progError) {
-      // Do NOT overwrite local progress when cloud fetch fails
-      console.warn("[BrainForge] Failed to fetch cloud progress:", progError.message);
+      lastSyncError = progError.message || "Gagal memuat progress dari Supabase";
+      console.error("[BrainForge] Failed to fetch cloud progress:", {
+        userId: user.id,
+        code: progError.code,
+        message: progError.message,
+        details: progError.details,
+        hint: progError.hint
+      });
       syncState = "error";
+
+      // Load only this user's own namespaced localStorage (never another user's data)
+      const userLocalSave = readLocalSaveRaw(user.id);
+      if (userLocalSave && typeof window.applyExternalSave === "function") {
+        window.applyExternalSave(userLocalSave, user.id);
+      }
       renderProfileBar();
-      const meta = readSyncMeta();
+      const meta = readSyncMeta(user.id);
       if (meta && meta.userId === user.id && meta.dirty) {
         scheduleRetry();
       }
       return;
     }
 
-    const localMeta = readSyncMeta();
-    const hasUnsyncedLocal =
-      Boolean(localMeta && localMeta.userId === user.id && localMeta.dirty && readLocalSaveRaw());
+    const localMeta = readSyncMeta(user.id);
+    const localSave = readLocalSaveRaw(user.id);
+    const hasUnsyncedLocal = Boolean(localMeta && localMeta.userId === user.id && localMeta.dirty && localSave);
 
     const cloudUpdatedMs = prog?.updated_at ? Date.parse(prog.updated_at) : 0;
     const localUpdatedMs = localMeta?.updatedAt ? Date.parse(localMeta.updatedAt) : 0;
 
-    if (hasUnsyncedLocal && (!prog?.updated_at || localUpdatedMs >= cloudUpdatedMs)) {
-      // Local save is newer than cloud (e.g. closed tab before debounce finished or offline play)
-      const localSave = readLocalSaveRaw();
+    if (hasUnsyncedLocal && (!prog?.updated_at || localUpdatedMs > cloudUpdatedMs)) {
+      // Same user's local save is newer than cloud (e.g. closed tab before debounce finished)
       if (typeof window.applyExternalSave === "function") {
-        window.applyExternalSave(localSave);
+        window.applyExternalSave(localSave, user.id);
       }
       pendingSyncPayload = {
         userId: user.id,
@@ -378,32 +473,28 @@
       return;
     }
 
+    const isHasta = isHastaUsername(currentProfile.username);
+    const hasRecord = Boolean(prog && prog.save_data && Object.keys(prog.save_data).length > 0);
     const hasExistingProgress =
-      prog &&
-      prog.save_data &&
-      Object.keys(prog.save_data).length > 0 &&
-      (currentProfile.username !== "hasta.pradana" ||
-        (prog.save_data.xp || 0) > 0 ||
-        prog.save_data.seededInformatika);
+      hasRecord &&
+      (!isHasta || (prog.save_data.xp || 0) > 0 || prog.save_data.seededInformatika);
 
     if (hasExistingProgress) {
       if (typeof window.applyExternalSave === "function") {
-        window.applyExternalSave(prog.save_data);
+        window.applyExternalSave(prog.save_data, user.id);
       }
-      writeSyncMeta({
+      writeSyncMeta(user.id, {
         userId: user.id,
         updatedAt: prog.updated_at || new Date().toISOString(),
         dirty: false
       });
+      lastSyncError = "";
       syncState = "synced";
-    } else if (
-      currentProfile.username === "hasta.pradana" &&
-      typeof window.createInitialSeedSave === "function"
-    ) {
+    } else if (isHasta && typeof window.createInitialSeedSave === "function") {
       const seeded = window.createInitialSeedSave();
       const nowIso = new Date().toISOString();
       if (typeof window.applyExternalSave === "function") {
-        window.applyExternalSave(seeded);
+        window.applyExternalSave(seeded, user.id);
       }
       const { error: seedErr } = await sb.from("player_progress").upsert(
         {
@@ -413,12 +504,24 @@
         },
         { onConflict: "user_id" }
       );
-      writeSyncMeta({ userId: user.id, updatedAt: nowIso, dirty: Boolean(seedErr) });
+      if (seedErr) {
+        lastSyncError = seedErr.message || "Gagal menyimpan seed progress";
+        console.error("[BrainForge] Failed to upsert initial seed save:", {
+          userId: user.id,
+          code: seedErr.code,
+          message: seedErr.message,
+          details: seedErr.details,
+          hint: seedErr.hint
+        });
+      } else {
+        lastSyncError = "";
+      }
+      writeSyncMeta(user.id, { userId: user.id, updatedAt: nowIso, dirty: Boolean(seedErr) });
       syncState = seedErr ? "error" : "synced";
     } else if (typeof window.applyExternalSave === "function" && typeof window.createCleanSave === "function") {
       const clean = window.createCleanSave();
       const nowIso = new Date().toISOString();
-      window.applyExternalSave(clean);
+      window.applyExternalSave(clean, user.id);
       const { error: initErr } = await sb.from("player_progress").upsert(
         {
           user_id: user.id,
@@ -427,7 +530,19 @@
         },
         { onConflict: "user_id" }
       );
-      writeSyncMeta({ userId: user.id, updatedAt: nowIso, dirty: Boolean(initErr) });
+      if (initErr) {
+        lastSyncError = initErr.message || "Gagal inisialisasi progress";
+        console.error("[BrainForge] Failed to upsert initial clean save:", {
+          userId: user.id,
+          code: initErr.code,
+          message: initErr.message,
+          details: initErr.details,
+          hint: initErr.hint
+        });
+      } else {
+        lastSyncError = "";
+      }
+      writeSyncMeta(user.id, { userId: user.id, updatedAt: nowIso, dirty: Boolean(initErr) });
       syncState = initErr ? "error" : "synced";
     }
 
@@ -447,10 +562,13 @@
         (username.toLowerCase() === "hasta pradana" || username.toLowerCase() === "hasta.pradana") &&
         password === "HastaAP1112"
       ) {
+        if (typeof window.resetAppState === "function") {
+          window.resetAppState("local-hasta");
+        }
         currentUser = { id: "local-hasta" };
         currentProfile = { display_name: "Hasta Pradana", username: "hasta.pradana", role: "student" };
         if (typeof window.applyExternalSave === "function" && typeof window.createInitialSeedSave === "function") {
-          window.applyExternalSave(window.createInitialSeedSave());
+          window.applyExternalSave(window.createInitialSeedSave(), "local-hasta");
         }
         authEls.modalLogin.classList.add("hidden");
         renderProfileBar();
@@ -464,11 +582,10 @@
 
     try {
       isHandlingAuth = true;
-      // Flush any unsaved changes for previous user before switching accounts
+      // Flush any unsaved changes for previous user, then reset state before switching accounts
       if (currentUser) {
         await flushPendingSync();
-        cancelPendingSyncTimers();
-        pendingSyncPayload = null;
+        resetToGuestState();
       }
 
       const sb = getSb();
@@ -476,6 +593,11 @@
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
 
       if (error) {
+        console.error("[BrainForge] Login failed:", {
+          email,
+          code: error.code,
+          message: error.message
+        });
         authEls.loginError.textContent = `Login gagal: ${error.message}`;
         authEls.loginError.classList.remove("hidden");
         return;
@@ -485,6 +607,7 @@
       authEls.modalLogin.classList.add("hidden");
       authEls.formLogin.reset();
     } catch (err) {
+      console.error("[BrainForge] Unexpected login error:", err);
       authEls.loginError.textContent = `Terjadi error koneksi: ${err?.message || err}`;
       authEls.loginError.classList.remove("hidden");
     } finally {
@@ -528,19 +651,23 @@
     }
 
     const initialSaveData =
-      cleanUsername === "hasta.pradana" && typeof window.createInitialSeedSave === "function"
+      isHastaUsername(cleanUsername) && typeof window.createInitialSeedSave === "function"
         ? window.createInitialSeedSave()
         : typeof window.createCleanSave === "function"
           ? window.createCleanSave()
           : {};
 
-    const { error: progErr } = await sb.from("player_progress").insert({
-      user_id: data.user.id,
-      save_data: initialSaveData,
-      updated_at: new Date().toISOString()
-    });
+    const { error: progErr } = await sb.from("player_progress").upsert(
+      {
+        user_id: data.user.id,
+        save_data: initialSaveData,
+        updated_at: new Date().toISOString()
+      },
+      { onConflict: "user_id" }
+    );
 
     if (progErr) {
+      console.error("[BrainForge] Failed to initialize student progress:", progErr);
       authEls.adminRegStatus.textContent = `Profil disimpan, tetapi gagal inisialisasi progress: ${progErr.message}`;
       authEls.adminRegStatus.classList.remove("hidden");
       return;
@@ -610,13 +737,16 @@
   function resetToGuestState() {
     cancelPendingSyncTimers();
     pendingSyncPayload = null;
-    clearSyncMeta();
+    lastSyncError = "";
     currentUser = null;
     syncState = "idle";
     currentProfile = { display_name: "Belum Login", username: "guest", role: "guest" };
-    if (typeof window.applyExternalSave === "function" && typeof window.createCleanSave === "function") {
-      window.applyExternalSave(window.createCleanSave());
+    if (typeof window.resetAppState === "function") {
+      window.resetAppState("guest");
+    } else if (typeof window.applyExternalSave === "function" && typeof window.createCleanSave === "function") {
+      window.applyExternalSave(window.createCleanSave(), "guest");
     }
+    authEls.modalAdmin?.classList.add("hidden");
     renderProfileBar();
   }
 
@@ -669,22 +799,34 @@
     const sb = getSb();
     if (!sb) return;
 
-    sb.auth.onAuthStateChange((event) => {
+    sb.auth.onAuthStateChange(async (event, session) => {
       if (isHandlingAuth) return;
-      if (event === "SIGNED_OUT" && currentUser) {
+      if (event === "SIGNED_OUT") {
         resetToGuestState();
+      } else if (event === "SIGNED_IN" && session?.user) {
+        if (!currentUser || currentUser.id !== session.user.id) {
+          isHandlingAuth = true;
+          try {
+            await loadCloudUser(session.user);
+          } finally {
+            isHandlingAuth = false;
+          }
+        }
       } else if (event === "TOKEN_REFRESHED" && currentUser) {
         flushPendingSync();
       }
     });
 
     try {
-      const { data } = await sb.auth.getSession();
+      const { data, error } = await sb.auth.getSession();
+      if (error) {
+        console.error("[BrainForge] Session init error:", error);
+      }
       if (data?.session?.user) {
         await loadCloudUser(data.session.user);
       }
     } catch (e) {
-      // ignore session init error
+      console.error("[BrainForge] Unexpected session init error:", e);
     }
   })();
 })();
