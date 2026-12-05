@@ -53,6 +53,14 @@
       .join("");
   }
 
+  function hasSupabase() {
+    return typeof window.isSupabaseConfigured === "function" && window.isSupabaseConfigured();
+  }
+
+  function getSb() {
+    return typeof window.getSupabaseClient === "function" ? window.getSupabaseClient() : null;
+  }
+
   function renderProfileBar() {
     if (!authEls.displayName) return;
     const isLoggedIn = Boolean(currentUser);
@@ -75,7 +83,7 @@
       authEls.modalLogin.classList.remove("hidden");
     }
 
-    if (window.isSupabaseConfigured() && isLoggedIn) {
+    if (hasSupabase() && isLoggedIn) {
       authEls.syncBadge.textContent = "Cloud Synced";
       authEls.syncBadge.classList.add("synced");
     } else if (isLoggedIn) {
@@ -88,10 +96,10 @@
   }
 
   window.onBrainForgeSaveUpdated = function onBrainForgeSaveUpdated(saveData) {
-    if (!currentUser || !window.isSupabaseConfigured()) return;
+    if (!currentUser || !hasSupabase()) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
-      const sb = window.getSupabaseClient();
+      const sb = getSb();
       if (!sb) return;
       await sb.from("player_progress").upsert({
         user_id: currentUser.id,
@@ -102,7 +110,7 @@
   };
 
   async function loadCloudUser(user) {
-    const sb = window.getSupabaseClient();
+    const sb = getSb();
     if (!sb || !user) return;
     currentUser = user;
 
@@ -152,9 +160,12 @@
     const username = authEls.loginUsername.value.trim();
     const password = authEls.loginPassword.value;
 
-    if (!window.isSupabaseConfigured()) {
+    if (!hasSupabase()) {
       // Fallback local check for Hasta Pradana
-      if (username.toLowerCase() === "hasta pradana" && password === "HastaAP1112") {
+      if (
+        (username.toLowerCase() === "hasta pradana" || username.toLowerCase() === "hasta.pradana") &&
+        password === "HastaAP1112"
+      ) {
         currentUser = { id: "local-hasta" };
         currentProfile = { display_name: "Hasta Pradana", username: "hasta.pradana", role: "student" };
         if (typeof window.applyExternalSave === "function" && typeof window.createInitialSeedSave === "function") {
@@ -165,31 +176,36 @@
         return;
       }
       authEls.loginError.textContent =
-        "Supabase belum dikonfigurasi di supabase-config.js. Gunakan Hasta Pradana / HastaAP1112 untuk mode lokal.";
+        "Supabase belum aktif/terpasang di server ini (supabase-config.js tidak ditemukan).";
       authEls.loginError.classList.remove("hidden");
       return;
     }
 
-    const sb = window.getSupabaseClient();
-    const email = toAuthEmail(username);
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    try {
+      const sb = getSb();
+      const email = toAuthEmail(username);
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
 
-    if (error) {
-      authEls.loginError.textContent = "Username atau password salah.";
+      if (error) {
+        authEls.loginError.textContent = `Login gagal: ${error.message}`;
+        authEls.loginError.classList.remove("hidden");
+        return;
+      }
+
+      await loadCloudUser(data.user);
+      authEls.modalLogin.classList.add("hidden");
+      authEls.formLogin.reset();
+    } catch (err) {
+      authEls.loginError.textContent = `Terjadi error koneksi: ${err?.message || err}`;
       authEls.loginError.classList.remove("hidden");
-      return;
     }
-
-    await loadCloudUser(data.user);
-    authEls.modalLogin.classList.add("hidden");
-    authEls.formLogin.reset();
   }
 
   async function handleAdminRegister(e) {
     e.preventDefault();
     authEls.adminRegStatus.classList.add("hidden");
 
-    const sb = window.getSupabaseClient();
+    const sb = getSb();
     if (!sb) return;
 
     const displayName = authEls.regDisplayName.value.trim();
@@ -223,7 +239,7 @@
   }
 
   async function loadAdminRoster() {
-    const sb = window.getSupabaseClient();
+    const sb = getSb();
     if (!sb) return;
 
     authEls.adminRosterList.innerHTML = "<p style='color:#94a3b8;font-size:0.85rem;'>Memuat daftar siswa...</p>";
@@ -265,7 +281,7 @@
   authEls.formLogin?.addEventListener("submit", handleLogin);
 
   authEls.btnLogout?.addEventListener("click", async () => {
-    const sb = window.getSupabaseClient();
+    const sb = getSb();
     if (sb) await sb.auth.signOut();
     currentUser = null;
     currentProfile = { display_name: "Belum Login", username: "guest", role: "guest" };
@@ -286,11 +302,15 @@
   // Init session if Supabase configured
   (async function initAuth() {
     renderProfileBar();
-    const sb = window.getSupabaseClient();
+    const sb = getSb();
     if (!sb) return;
-    const { data } = await sb.auth.getSession();
-    if (data?.session?.user) {
-      await loadCloudUser(data.session.user);
+    try {
+      const { data } = await sb.auth.getSession();
+      if (data?.session?.user) {
+        await loadCloudUser(data.session.user);
+      }
+    } catch (e) {
+      // ignore session init error
     }
   })();
 })();
