@@ -6,8 +6,8 @@
 // 3. Salin Project URL dan anon public key ke bawah ini:
 
 window.BRAIN_FORGE_SUPABASE_CONFIG = {
-  url: "YOUR_SUPABASE_PROJECT_URL",
-  anonKey: "YOUR_SUPABASE_ANON_KEY"
+  url: "https://aqeipmdzbcyfdcmpekyz.supabase.co",
+  anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFxZWlwbWR6YmN5ZmRjbXBla3l6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0NDk0NjksImV4cCI6MjExMjAyNTQ2OX0.q2tYR3zhCYQgdCsSEXjabbL4zVaZCqnvrtzDAjEuB1k"
 };
 
 window.isSupabaseConfigured = function isSupabaseConfigured() {
