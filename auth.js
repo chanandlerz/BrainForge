@@ -43,7 +43,7 @@
     const trimmed = username.trim().toLowerCase();
     if (trimmed.includes("@")) return trimmed;
     const clean = trimmed.replace(/[^a-z0-9._-]/g, ".");
-    return `${clean}@brainforge.local`;
+    return `${clean}@brainforge.app`;
   }
 
   function getInitials(name) {
@@ -147,7 +147,11 @@
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (prog && prog.save_data && Object.keys(prog.save_data).length > 0) {
+    const hasExistingProgress =
+      prog && prog.save_data && Object.keys(prog.save_data).length > 0 &&
+      (currentProfile.username !== "hasta.pradana" || (prog.save_data.xp || 0) > 0 || prog.save_data.seededInformatika);
+
+    if (hasExistingProgress) {
       if (typeof window.applyExternalSave === "function") {
         window.applyExternalSave(prog.save_data);
       }
@@ -237,16 +241,24 @@
       return;
     }
 
+    const cleanUsername = username.toLowerCase().replace(/\s+/g, ".");
     await sb.from("profiles").insert({
       id: data.user.id,
-      username: username.toLowerCase().replace(/\s+/g, "."),
+      username: cleanUsername,
       display_name: displayName,
       role: "student"
     });
 
+    const initialSaveData =
+      cleanUsername === "hasta.pradana" && typeof window.createInitialSeedSave === "function"
+        ? window.createInitialSeedSave()
+        : typeof window.createCleanSave === "function"
+          ? window.createCleanSave()
+          : {};
+
     await sb.from("player_progress").insert({
       user_id: data.user.id,
-      save_data: typeof createCleanSave === "function" ? createCleanSave() : {}
+      save_data: initialSaveData
     });
 
     authEls.adminRegStatus.textContent = `Siswa "${displayName}" berhasil didaftarkan!`;
