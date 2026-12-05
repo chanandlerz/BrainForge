@@ -168,7 +168,7 @@
       authEls.syncBadge.classList.add("syncing");
       authEls.syncBadge.title = "Menyimpan progress ke Supabase...";
     } else if (syncState === "error") {
-      authEls.syncBadge.textContent = "Sync Error";
+      authEls.syncBadge.textContent = lastSyncError ? `Sync Error (${lastSyncError.slice(0, 32)})` : "Sync Error";
       authEls.syncBadge.classList.add("error");
       authEls.syncBadge.title = lastSyncError || "Gagal sinkronisasi ke Supabase (lihat Console)";
     } else {
