@@ -40,7 +40,9 @@
   let syncTimer = null;
 
   function toAuthEmail(username) {
-    const clean = username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, ".");
+    const trimmed = username.trim().toLowerCase();
+    if (trimmed.includes("@")) return trimmed;
+    const clean = trimmed.replace(/[^a-z0-9._-]/g, ".");
     return `${clean}@brainforge.local`;
   }
 
