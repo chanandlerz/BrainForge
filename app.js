@@ -1319,8 +1319,10 @@ function openMysteryCardDraft() {
 
       els.draftCardsGrid.querySelectorAll(".tactical-card").forEach((c) => {
         c.classList.add("flipped");
-        if (c !== btn) {
-          c.querySelector(".tactical-front").classList.add("dimmed");
+        if (c === btn) {
+          c.classList.add("is-picked");
+        } else {
+          c.classList.add("is-unpicked");
         }
       });
 

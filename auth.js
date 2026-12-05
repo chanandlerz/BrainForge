@@ -193,7 +193,8 @@
     authEls.btnOpenAdmin.classList.toggle("hidden", !isAdmin);
 
     authEls.btnLogout.classList.toggle("hidden", !isLoggedIn);
-    authEls.btnOpenLogin.textContent = isLoggedIn ? "Ganti Akun" : "Login Akun";
+    authEls.btnOpenLogin.classList.toggle("hidden", isLoggedIn);
+    authEls.btnOpenLogin.textContent = "Login Akun";
     authEls.btnCloseLogin.classList.toggle("hidden", !isLoggedIn);
 
     if (!isLoggedIn) {
